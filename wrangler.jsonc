@@ -14,9 +14,9 @@
   },
   // SQLite-backed Durable Objects are available on the Workers Free plan.
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Broker"] }],
+  // OWNER_EMAIL, the Bitwarden account allowed to own this broker, is required and set as a secret
+  // (`npx wrangler secret put OWNER_EMAIL`), so deploys don't overwrite it.
   "vars": {
-    // The Bitwarden account allowed to own this broker. Required.
-    "OWNER_EMAIL": "",
     // Your Bitwarden-compatible server: https://vault.bitwarden.com,
     // https://vault.bitwarden.eu, or a self-hosted Vaultwarden/NodeWarden URL.
     "BW_SERVER": "https://vault.bitwarden.com"

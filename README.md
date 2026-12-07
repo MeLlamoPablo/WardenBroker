@@ -81,19 +81,15 @@ git clone https://github.com/MeLlamoPablo/WardenBroker && cd WardenBroker
 npm install
 ```
 
-Edit `wrangler.jsonc`:
+If you don't use `https://vault.bitwarden.com`, set `BW_SERVER` in `wrangler.jsonc` to `https://vault.bitwarden.eu` or your
+Vaultwarden/NodeWarden URL.
 
-```jsonc
-"vars": {
-  "OWNER_EMAIL": "you@example.com",           // your Bitwarden account email
-  "BW_SERVER": "https://vault.bitwarden.com"  // or https://vault.bitwarden.eu, or your Vaultwarden/NodeWarden URL
-}
-```
-
-Deploy:
+Deploy, then set your Bitwarden account email as the `OWNER_EMAIL` secret (it's a secret so later deploys don't
+overwrite it):
 
 ```bash
 npm run deploy
+npx wrangler secret put OWNER_EMAIL
 ```
 
 On your phone, open the `*.workers.dev` URL (or your custom domain) and **add it to your home screen**. WardenBroker only
