@@ -75,12 +75,15 @@ export class Broker extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS passkeys (id TEXT PRIMARY KEY, public_key TEXT NOT NULL, alg INTEGER NOT NULL, sign_count INTEGER NOT NULL DEFAULT 0, name TEXT NOT NULL, created_at INTEGER NOT NULL, last_used_at INTEGER);
       CREATE TABLE IF NOT EXISTS push_subscriptions (endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL, created_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS agents (id TEXT PRIMARY KEY, name TEXT NOT NULL, public_key TEXT NOT NULL, fingerprint TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, status TEXT NOT NULL, created_at INTEGER NOT NULL, approved_at INTEGER, last_seen_at INTEGER);
-      CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, host TEXT NOT NULL, reason TEXT NOT NULL, status TEXT NOT NULL, ciphertext TEXT, item_name TEXT, duration INTEGER, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, resolved_at INTEGER);
+      CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, host TEXT NOT NULL, reason TEXT NOT NULL, status TEXT NOT NULL, ciphertext TEXT, item_name TEXT, duration INTEGER, deny_reason TEXT, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, resolved_at INTEGER);
       CREATE INDEX IF NOT EXISTS requests_agent ON requests(agent_id, status);
       CREATE TABLE IF NOT EXISTS grants (id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, host TEXT NOT NULL, ciphertext TEXT NOT NULL, item_name TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER, uses INTEGER NOT NULL DEFAULT 0, last_used_at INTEGER);
       CREATE UNIQUE INDEX IF NOT EXISTS grants_agent_host ON grants(agent_id, host);
       CREATE TABLE IF NOT EXISTS logs (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, event TEXT NOT NULL, agent_id TEXT, agent_name TEXT, host TEXT, detail TEXT);
     `)
+    if (!this.rows('PRAGMA table_info(requests)').some((c) => c.name === 'deny_reason')) {
+      this.sql.exec('ALTER TABLE requests ADD COLUMN deny_reason TEXT')
+    }
   }
 
   private rows(query: string, ...args: SqlStorageValue[]): Row[] {
@@ -482,10 +485,18 @@ export class Broker extends DurableObject<Env> {
 
   private async denyRequest(c: Ctx): Promise<Response> {
     await this.session(c)
+    const body = await this.body<{ reason?: string; denyReason?: string; deny_reason?: string }>(c.req)
     const request = this.row("SELECT r.*, a.name AS agent_name FROM requests r JOIN agents a ON a.id = r.agent_id WHERE r.id = ? AND r.status = 'pending'", c.params[0])
     if (!request) throw new HttpError(404, 'no such pending request')
-    this.run("UPDATE requests SET status = 'denied', resolved_at = ? WHERE id = ?", now(), request.id)
-    this.log('secret.denied', { agentId: request.agent_id as string, agentName: request.agent_name as string, host: request.host as string })
+    const denyReason = String(body.reason ?? body.denyReason ?? body.deny_reason ?? '').trim()
+    if (denyReason.length > 500) throw new HttpError(400, 'reason must be at most 500 characters')
+    this.run("UPDATE requests SET status = 'denied', deny_reason = ?, resolved_at = ? WHERE id = ?", denyReason || null, now(), request.id)
+    this.log('secret.denied', {
+      agentId: request.agent_id as string,
+      agentName: request.agent_name as string,
+      host: request.host as string,
+      detail: denyReason || null,
+    })
     this.wake(`req:${request.id}`)
     return json({ ok: true })
   }
@@ -646,7 +657,12 @@ export class Broker extends DurableObject<Env> {
       return json({ id: request.id, status: 'approved', host: request.host, ciphertext: request.ciphertext, itemName: request.item_name })
     }
     if (request.status === 'delivered') return json({ id: request.id, status: 'delivered', host: request.host }, 410)
-    return json({ id: request.id, status: request.status, host: request.host })
+    return json({
+      id: request.id,
+      status: request.status,
+      host: request.host,
+      ...(request.deny_reason ? { denyReason: request.deny_reason } : {}),
+    })
   }
 }
 

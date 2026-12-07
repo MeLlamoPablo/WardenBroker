@@ -41,10 +41,12 @@ gh-pass-123
 2. **Secret request.** `wardenbroker get <host> --reason "<why>"` asks the broker. If a grant you approved earlier is still
    active, the broker answers immediately with the stored ciphertext. Otherwise it notifies you and holds the request open
    (a long poll), so the agent gets the answer the moment you tap.
-3. **Approval.** The PWA matches the host against your vault, using Bitwarden's own URI match rules. It picks the item
+3. **Approval (or denial with a reason).** The PWA matches the host against your vault, using Bitwarden's own URI match rules. It picks the item
    automatically when exactly one fits best, and lets you search otherwise. It then encrypts the item to the agent's
    public key: ECIES with P-256, HKDF-SHA256 and AES-256-GCM, bound to the host. Payment cards are the exception:
-   `wardenbroker card` names no host, and you always pick which card to share.
+   `wardenbroker card` names no host, and you always pick which card to share. To reject a request and tell the agent why,
+   tap *Deny with a reason…* (or tap *Deny* directly to reject without a message); the reason is recorded in the activity log
+   and returned to the CLI.
 4. **Delivery.** The broker passes the ciphertext to the waiting agent and keeps it as a *grant* for the duration you
    chose. Until the grant expires or you revoke it, that agent's requests for that host are answered without asking you.
 
@@ -143,7 +145,8 @@ wardenbroker forget
 - `run` requests every host in parallel, so they all reach your phone together. It then runs the command with the secrets
   in its environment and passes the command's exit code through.
 - Exit codes: `0` ok, `1` error, `2` usage, `3` denied/revoked, `4` timed out/expired. Messages go to stderr, values to
-  stdout.
+  stdout. If the user denied with a reason, stderr includes it: `wardenbroker: access to <host> was denied: <reason>`
+  (otherwise `wardenbroker: access to <host> was denied`).
 - The key and token live in `~/.config/wardenbroker/agent.json` (`0600`). Override the location with `WARDENBROKER_CONFIG`.
 
 For coding agents (Claude Code, Codex, …), [`skills/wardenbroker/SKILL.md`](skills/wardenbroker/SKILL.md) tells them how to
@@ -176,9 +179,9 @@ On `localhost` the PWA also runs in a normal browser tab, so you can develop wit
 
 `npm run test:e2e` starts the real Worker under `wrangler dev`, a mock Bitwarden server and Chromium. The mock uses genuine
 Bitwarden crypto: a PBKDF2 master key, a protected user key, per-item keys and an RSA-wrapped organisation key. Chromium has
-a virtual passkey authenticator with PRF. The suite drives the real PWA and the real Go CLI through 29 steps: 2FA login,
+a virtual passkey authenticator with PRF. The suite drives the real PWA and the real Go CLI through 30 steps: 2FA login,
 passkey setup, agent registration with a decrypted push notification, auto-matched and ambiguous approvals, custom fields,
-org items, host-less card requests, grants and revocation, lock/unlock, refresh-token rotation, the master-password fallback, security boundaries,
+org items, host-less card requests, denials with and without a reason, grants and revocation, lock/unlock, refresh-token rotation, the master-password fallback, security boundaries,
 and a scan of the broker's on-disk state for any plaintext secret.
 
 `E2E_SCREENSHOTS=/some/dir` saves screenshots along the way. `E2E_HEADED=1` shows the browser.

@@ -33,8 +33,9 @@ wardenbroker register --url <broker url> --name <a name for this agent>
    **Payment cards are the exception: use `wardenbroker card`, never the shop's host.** Cards aren't tied to a website;
    the user picks which card to share. Put the merchant, the item and the amount in the reason.
 5. **Don't echo, log or commit secret values.** If you used `get`, don't repeat the output in your reply.
-6. **A denial is an answer.** Exit code `3` means the user said no. Don't retry in a loop; tell the user what you were
-   trying to do and continue without it or ask how to proceed.
+6. **A denial is an answer.** Exit code `3` means the user said no. Read stderr — if the user gave a reason, it appears
+   after `denied:` (e.g. `wardenbroker: access to phone was denied: no existe esa entrada en el vault`). Don't retry in a
+   loop; act on the reason if given, or tell the user what you were trying to do and ask how to proceed.
 
 ## Commands
 
@@ -76,5 +77,5 @@ access to github.com on your phone."
 | 0 | Success | Continue |
 | 1 | Error (network, missing field…) | Read stderr; if a field is missing, stderr lists the available ones |
 | 2 | Usage / not registered | If not registered, ask the user to run `wardenbroker register --url <broker> --name <name>` and approve it |
-| 3 | Denied or agent disconnected | Stop and tell the user |
+| 3 | Denied or agent disconnected | Read stderr for any user-provided denial reason, stop and tell the user |
 | 4 | Timed out / expired | Ask the user whether to try again |

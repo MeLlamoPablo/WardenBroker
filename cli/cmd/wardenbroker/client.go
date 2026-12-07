@@ -96,4 +96,5 @@ type secretResponse struct {
 	Ciphertext     string `json:"ciphertext"`
 	ItemName       string `json:"itemName"`
 	GrantExpiresAt *int64 `json:"grantExpiresAt"`
+	DenyReason     string `json:"denyReason,omitempty"`
 }

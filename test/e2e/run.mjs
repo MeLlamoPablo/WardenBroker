@@ -388,7 +388,31 @@ async function main() {
     assert.equal(status, 400, 'the broker refuses single-use (0 second) grants')
     await button('Deny').click()
     assert.equal(await finished(get), 3)
-    assert.match(get.stderr, /denied/)
+    assert.match(get.stderr, /wardenbroker: access to nothing\.example was denied\n?$/)
+  })
+
+  await step('a denied request with a reason returns the reason to the CLI and logs it', async () => {
+    const get = cli(['get', 'phone', '--reason', 'pairing code whatsapp'])
+    await get.waitFor(/Waiting for approval/)
+    await reload()
+    await page.locator('h2.host', { hasText: 'phone' }).waitFor()
+    const tooLong = await page.evaluate(async () => {
+      const state = await (await fetch('/api/app/state')).json()
+      const id = state.pendingRequests[0].id
+      const r = await fetch(`/api/app/requests/${id}/deny`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ reason: 'x'.repeat(501) }),
+      })
+      return r.status
+    })
+    assert.equal(tooLong, 400, 'deny reason over 500 chars is rejected')
+    await button('Deny with a reason…').click()
+    await page.getByLabel('Reason for denying').fill('no existe esa entrada en el vault')
+    await shot('secret-request-deny-reason')
+    await button('Deny').click()
+    assert.equal(await finished(get), 3)
+    assert.match(get.stderr, /wardenbroker: access to phone was denied: no existe esa entrada en el vault/)
   })
 
   await step('revoking a grant from the agent list removes standing access', async () => {
@@ -411,6 +435,8 @@ async function main() {
     await page.getByText('Shared github.com with e2e-agent').first().waitFor()
     await page.getByText('e2e-agent used its access to github.com').first().waitFor()
     await page.getByText('Denied nothing.example to e2e-agent').waitFor()
+    await page.getByText('Denied phone to e2e-agent').waitFor()
+    await page.getByText('no existe esa entrada en el vault').waitFor()
     await page.getByText('e2e-agent asked for a payment card').waitFor()
     await page.getByText('Shared a payment card with e2e-agent').waitFor()
     await page.getByText("Revoked e2e-agent's access to github.com").waitFor()

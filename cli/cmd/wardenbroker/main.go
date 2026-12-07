@@ -368,6 +368,9 @@ func requestSecret(cfg *Config, key *ecdh.PrivateKey, target, reason string, tim
 	switch res.Status {
 	case "approved":
 	case "denied":
+		if r := strings.TrimSpace(res.DenyReason); r != "" {
+			return nil, fail(exitDenied, "access to %s was denied: %s", describeTarget(host), r)
+		}
 		return nil, fail(exitDenied, "access to %s was denied", describeTarget(host))
 	case "expired":
 		return nil, fail(exitTimeout, "the request for %s expired before it was approved", describeTarget(host))

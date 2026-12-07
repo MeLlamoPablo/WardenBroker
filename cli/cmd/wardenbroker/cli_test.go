@@ -8,6 +8,10 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -141,5 +145,75 @@ func TestFingerprintMatchesBrokerFormat(t *testing.T) {
 	fp := fingerprint([]byte("x"))
 	if len(fp) != 19 || fp[4] != '-' {
 		t.Fatalf("bad fingerprint %q", fp)
+	}
+}
+
+func TestRequestSecretDenied(t *testing.T) {
+	priv, _ := ecdh.P256().GenerateKey(rand.Reader)
+	cases := []struct {
+		name       string
+		target     string
+		denyReason string
+		wantErr    string
+	}{
+		{
+			name:       "with reason",
+			target:     "phone",
+			denyReason: "no existe esa entrada en el vault",
+			wantErr:    "access to phone was denied: no existe esa entrada en el vault",
+		},
+		{
+			name:       "without reason",
+			target:     "phone",
+			denyReason: "",
+			wantErr:    "access to phone was denied",
+		},
+		{
+			name:       "whitespace only reason",
+			target:     "phone",
+			denyReason: "   \n\t  ",
+			wantErr:    "access to phone was denied",
+		},
+		{
+			name:       "card with reason",
+			target:     cardTarget,
+			denyReason: "use the company card instead",
+			wantErr:    "access to a payment card was denied: use the company card instead",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("content-type", "application/json")
+				if r.Method == "POST" && r.URL.Path == "/api/agent/requests" {
+					w.WriteHeader(http.StatusAccepted)
+					_ = json.NewEncoder(w).Encode(map[string]any{"id": "req-1", "status": "pending", "host": tc.target})
+					return
+				}
+				if r.Method == "GET" && r.URL.Path == "/api/agent/requests/req-1" {
+					resp := map[string]any{"id": "req-1", "status": "denied", "host": tc.target}
+					if tc.denyReason != "" {
+						resp["denyReason"] = tc.denyReason
+					}
+					_ = json.NewEncoder(w).Encode(resp)
+					return
+				}
+				http.NotFound(w, r)
+			}))
+			defer srv.Close()
+
+			cfg := &Config{URL: srv.URL, Token: "tok"}
+			_, err := requestSecret(cfg, priv, tc.target, "need it", 5*time.Second, nil)
+			if err == nil {
+				t.Fatal("expected error, got nil")
+			}
+			var ee *exitErr
+			if !errors.As(err, &ee) || ee.code != exitDenied {
+				t.Fatalf("expected exitDenied (%d), got %v", exitDenied, err)
+			}
+			if ee.Error() != tc.wantErr {
+				t.Fatalf("got %q, want %q", ee.Error(), tc.wantErr)
+			}
+		})
 	}
 }
