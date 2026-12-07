@@ -225,7 +225,7 @@ function SecretApproval({
   const [picking, setPicking] = useState(!autoPick)
   const [query, setQuery] = useState('')
   const [duration, setDuration] = useState(3600)
-  const [denyingWithReason, setDenyingWithReason] = useState(false)
+  const [denying, setDenying] = useState(false)
   const [denyReason, setDenyReason] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -269,14 +269,15 @@ function SecretApproval({
     }
   }
 
-  async function deny(reason?: string) {
+  async function deny() {
+    const trimmed = denyReason.trim()
+    if (!trimmed) return
     setBusy(true)
     setError(null)
     try {
-      const trimmed = (reason ?? '').trim()
       await api(`/api/app/requests/${request.id}/deny`, {
         method: 'POST',
-        body: trimmed ? { reason: trimmed } : {},
+        body: { reason: trimmed },
       })
       onDone()
     } catch (err) {
@@ -341,20 +342,21 @@ function SecretApproval({
         ))}
       </div>
       <ErrorText error={error} />
-      {denyingWithReason ? (
+      {denying ? (
         <form
           className="deny-form"
           onSubmit={(e) => {
             e.preventDefault()
-            deny(denyReason)
+            deny()
           }}
         >
           <input
             type="text"
-            placeholder="Reason for denying (sent to agent)"
+            placeholder="Why are you denying this?"
             aria-label="Reason for denying"
             value={denyReason}
             maxLength={500}
+            required
             autoFocus
             disabled={busy}
             onChange={(e) => setDenyReason(e.target.value)}
@@ -365,36 +367,27 @@ function SecretApproval({
               className="secondary"
               disabled={busy}
               onClick={() => {
-                setDenyingWithReason(false)
+                setDenying(false)
                 setDenyReason('')
+                setError(null)
               }}
             >
               Cancel
             </button>
-            <button type="submit" className="secondary danger" disabled={busy}>
+            <button type="submit" className="secondary danger" disabled={busy || !denyReason.trim()}>
               {busy ? 'Denying…' : 'Deny'}
             </button>
           </div>
         </form>
       ) : (
-        <>
-          <div className="actions">
-            <button className="secondary" disabled={busy} onClick={() => deny()}>
-              Deny
-            </button>
-            <button className="primary" disabled={busy || !selected} onClick={approve}>
-              {busy ? 'Encrypting…' : 'Approve'}
-            </button>
-          </div>
-          <button
-            type="button"
-            className="link small deny-reason-toggle"
-            disabled={busy}
-            onClick={() => setDenyingWithReason(true)}
-          >
-            Deny with a reason…
+        <div className="actions">
+          <button type="button" className="secondary" disabled={busy} onClick={() => setDenying(true)}>
+            Deny
           </button>
-        </>
+          <button className="primary" disabled={busy || !selected} onClick={approve}>
+            {busy ? 'Encrypting…' : 'Approve'}
+          </button>
+        </div>
       )}
     </Card>
   )

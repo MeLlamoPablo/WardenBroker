@@ -489,13 +489,14 @@ export class Broker extends DurableObject<Env> {
     const request = this.row("SELECT r.*, a.name AS agent_name FROM requests r JOIN agents a ON a.id = r.agent_id WHERE r.id = ? AND r.status = 'pending'", c.params[0])
     if (!request) throw new HttpError(404, 'no such pending request')
     const denyReason = String(body.reason ?? body.denyReason ?? body.deny_reason ?? '').trim()
+    if (!denyReason) throw new HttpError(400, 'a reason is required')
     if (denyReason.length > 500) throw new HttpError(400, 'reason must be at most 500 characters')
-    this.run("UPDATE requests SET status = 'denied', deny_reason = ?, resolved_at = ? WHERE id = ?", denyReason || null, now(), request.id)
+    this.run("UPDATE requests SET status = 'denied', deny_reason = ?, resolved_at = ? WHERE id = ?", denyReason, now(), request.id)
     this.log('secret.denied', {
       agentId: request.agent_id as string,
       agentName: request.agent_name as string,
       host: request.host as string,
-      detail: denyReason || null,
+      detail: denyReason,
     })
     this.wake(`req:${request.id}`)
     return json({ ok: true })

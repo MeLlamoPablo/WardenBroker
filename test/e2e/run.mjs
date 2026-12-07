@@ -374,45 +374,47 @@ async function main() {
     assert.equal(run.stdout.trim(), 'gl-pass-456/octocat')
   })
 
-  await step('a denied request makes the CLI exit with code 3', async () => {
+  await step('denying a request requires a reason; empty submits are blocked and the reason reaches the CLI', async () => {
     const get = cli(['get', 'nothing.example', '--reason', 'just curious'])
     await get.waitFor(/Waiting for approval/)
     await reload()
     await page.getByText(/No vault item matches nothing.example/).waitFor()
-    const status = await page.evaluate(async () => {
+    const checks = await page.evaluate(async () => {
       const state = await (await fetch('/api/app/state')).json()
       const id = state.pendingRequests[0].id
-      const r = await fetch(`/api/app/requests/${id}/approve`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ciphertext: 'AAAA', itemName: 'x', duration: 0 }) })
-      return r.status
+      const post = (path, body) =>
+        fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.status)
+      return {
+        zeroDuration: await post(`/api/app/requests/${id}/approve`, { ciphertext: 'AAAA', itemName: 'x', duration: 0 }),
+        missingReason: await post(`/api/app/requests/${id}/deny`, {}),
+        emptyReason: await post(`/api/app/requests/${id}/deny`, { reason: '' }),
+        blankReason: await post(`/api/app/requests/${id}/deny`, { reason: '   \t\n  ' }),
+        tooLong: await post(`/api/app/requests/${id}/deny`, { reason: 'x'.repeat(501) }),
+      }
     })
-    assert.equal(status, 400, 'the broker refuses single-use (0 second) grants')
-    await button('Deny').click()
-    assert.equal(await finished(get), 3)
-    assert.match(get.stderr, /wardenbroker: access to nothing\.example was denied\n?$/)
-  })
+    assert.equal(checks.zeroDuration, 400, 'the broker refuses single-use (0 second) grants')
+    assert.equal(checks.missingReason, 400, 'deny without reason is rejected')
+    assert.equal(checks.emptyReason, 400, 'deny with empty reason is rejected')
+    assert.equal(checks.blankReason, 400, 'deny with whitespace-only reason is rejected')
+    assert.equal(checks.tooLong, 400, 'deny reason over 500 chars is rejected')
 
-  await step('a denied request with a reason returns the reason to the CLI and logs it', async () => {
-    const get = cli(['get', 'phone', '--reason', 'pairing code whatsapp'])
-    await get.waitFor(/Waiting for approval/)
-    await reload()
-    await page.locator('h2.host', { hasText: 'phone' }).waitFor()
-    const tooLong = await page.evaluate(async () => {
-      const state = await (await fetch('/api/app/state')).json()
-      const id = state.pendingRequests[0].id
-      const r = await fetch(`/api/app/requests/${id}/deny`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ reason: 'x'.repeat(501) }),
-      })
-      return r.status
-    })
-    assert.equal(tooLong, 400, 'deny reason over 500 chars is rejected')
-    await button('Deny with a reason…').click()
-    await page.getByLabel('Reason for denying').fill('no existe esa entrada en el vault')
+    assert.equal(await button('Deny with a reason…').count(), 0, 'no separate deny-with-reason toggle')
+    await button('Deny').click()
+    const reasonInput = page.getByLabel('Reason for denying')
+    await reasonInput.waitFor()
+    assert.ok(await button('Deny').isDisabled(), 'submit is disabled when reason is empty')
+    await reasonInput.fill('   ')
+    assert.ok(await button('Deny').isDisabled(), 'submit is disabled when reason is whitespace only')
+    await button('Cancel').click()
+    await button('Approve').waitFor()
+
+    await button('Deny').click()
+    await reasonInput.fill('no existe esa entrada en el vault')
+    assert.ok(!(await button('Deny').isDisabled()), 'submit is enabled once a reason is entered')
     await shot('secret-request-deny-reason')
     await button('Deny').click()
     assert.equal(await finished(get), 3)
-    assert.match(get.stderr, /wardenbroker: access to phone was denied: no existe esa entrada en el vault/)
+    assert.match(get.stderr, /wardenbroker: access to nothing\.example was denied: no existe esa entrada en el vault/)
   })
 
   await step('revoking a grant from the agent list removes standing access', async () => {
@@ -428,14 +430,16 @@ async function main() {
     await reload()
     await page.locator('h2.host', { hasText: 'github.com' }).waitFor()
     await button('Deny').click()
+    await page.getByLabel('Reason for denying').fill('grant was revoked')
+    await button('Deny').click()
     assert.equal(await finished(get), 3)
+    assert.match(get.stderr, /wardenbroker: access to github\.com was denied: grant was revoked/)
   })
 
   await step('the activity log tells the story', async () => {
     await page.getByText('Shared github.com with e2e-agent').first().waitFor()
     await page.getByText('e2e-agent used its access to github.com').first().waitFor()
     await page.getByText('Denied nothing.example to e2e-agent').waitFor()
-    await page.getByText('Denied phone to e2e-agent').waitFor()
     await page.getByText('no existe esa entrada en el vault').waitFor()
     await page.getByText('e2e-agent asked for a payment card').waitFor()
     await page.getByText('Shared a payment card with e2e-agent').waitFor()
